@@ -22,6 +22,31 @@ local servers = {
 vim.lsp.enable(servers)
 
 -- typescript
+-- TypeScript 7 (native) ships no tsserver.js, so ts_ls can't use it; those
+-- projects get the `tsc` server (`tsc --lsp`) instead. ts_ls stays for TS <=6,
+-- which is also what Vue needs until vue language server v4 + TS 7.1 land.
+
+-- Major version of the TypeScript installed for `root`, looking in node_modules
+-- from `root` upward (so a monorepo's hoisted copy is found). nil if none.
+local function workspace_ts_major(root)
+	local dir = root
+	while dir do
+		local pkg = dir .. "/node_modules/typescript/package.json"
+		if vim.uv.fs_stat(pkg) then
+			local ok, data = pcall(function()
+				return vim.json.decode(table.concat(vim.fn.readfile(pkg), "\n"))
+			end)
+			local v = ok and type(data.version) == "string" and vim.version.parse(data.version)
+			return v and v.major or nil
+		end
+		local parent = vim.fs.dirname(dir)
+		if parent == dir then
+			return nil
+		end
+		dir = parent
+	end
+end
+
 vim.lsp.config("ts_ls", {
 	init_options = {
 		plugins = {
@@ -33,8 +58,18 @@ vim.lsp.config("ts_ls", {
 			},
 		},
 	},
-	root_markers = { "package.json" },
-	workspace_required = true,
+	-- Only attach where the project's TypeScript is <=6; TS 7 projects get `tsc`.
+	root_dir = function(bufnr, on_dir)
+		local root = vim.fs.root(bufnr, { "package.json" })
+		if not root then
+			return
+		end
+		local major = workspace_ts_major(root)
+		if major and major >= 7 then
+			return
+		end
+		on_dir(root)
+	end,
 	filetypes = { "typescript", "javascript", "javascriptreact", "typescriptreact", "vue" },
 })
 
@@ -107,7 +142,7 @@ vim.lsp.config("elixirls", {
 })
 
 -- enable all custom servers
-vim.lsp.enable { "ts_ls", "vue_ls", "tailwindcss", "biome", "denols", "omnisharp", "elixirls" }
+vim.lsp.enable { "ts_ls", "tsc", "vue_ls", "tailwindcss", "biome", "denols", "omnisharp", "elixirls" }
 
 -- Deno has some stupid semantic token highlighting built into
 -- the LSP, so we need to lower the priority of that
